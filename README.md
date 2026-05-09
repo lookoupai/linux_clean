@@ -49,6 +49,86 @@ sudo ./install-cron.sh "10 4 * * *"
 - `CODEX_SQLITE_VACUUM=1`：只压缩 Codex sqlite 空闲页，不删除记录
 - `CODEX_SESSION_RETENTION_DAYS=90`：保留最近 90 天 Codex 会话历史
 
+## 策略参考
+
+根据服务器用途选择一组参数覆盖到 `linux-clean.conf`。首次调整后必须先跑 `./linux-clean.sh --dry-run`。
+
+### 保守策略
+
+适合生产服务器、数据库服务器、镜像拉取较慢的服务器。只清理可再生成缓存和日志体积。
+
+```bash
+JOURNAL_VACUUM_SIZE="500M"
+DOCKER_LOG_TRUNCATE_OVER_MB="200"
+TMP_RETENTION_DAYS="7"
+CODEX_BACKUP_KEEP_LATEST="3"
+CODEX_LOG_TRUNCATE_OVER_MB="100"
+CODEX_SESSION_RETENTION_DAYS="90"
+BACKUP_RETENTION_DAYS="0"
+CLEAN_DOCKER_BUILDER="1"
+CLEAN_DOCKER_IMAGES="0"
+CLEAN_DOCKER_SYSTEM="0"
+CLEAN_DOCKER_VOLUMES="0"
+```
+
+### 平衡策略
+
+适合普通自部署服务器。会清理 7 天前未使用的 Docker 镜像和系统构建残留，但不碰 volume。
+
+```bash
+JOURNAL_VACUUM_SIZE="300M"
+DOCKER_LOG_TRUNCATE_OVER_MB="100"
+TMP_RETENTION_DAYS="3"
+CODEX_BACKUP_KEEP_LATEST="2"
+CODEX_LOG_TRUNCATE_OVER_MB="50"
+CODEX_SESSION_RETENTION_DAYS="30"
+BACKUP_RETENTION_DAYS="14"
+BACKUP_GLOBS=(
+  "/backup/**/*.tar.gz"
+  "/backup/**/*.tgz"
+  "/backup/**/*.zip"
+)
+CLEAN_DOCKER_BUILDER="1"
+CLEAN_DOCKER_IMAGES="1"
+DOCKER_IMAGE_PRUNE_UNTIL="168h"
+CLEAN_DOCKER_SYSTEM="1"
+DOCKER_SYSTEM_PRUNE_UNTIL="168h"
+CLEAN_DOCKER_VOLUMES="0"
+```
+
+### 激进策略
+
+适合磁盘紧张、可接受重新拉镜像和丢失旧会话历史的开发/测试服务器。仍默认不清 Docker volume；只有确认 unused volume 不承载数据时才开启。
+
+```bash
+JOURNAL_VACUUM_SIZE="100M"
+DOCKER_LOG_TRUNCATE_OVER_MB="50"
+TMP_RETENTION_DAYS="1"
+CODEX_BACKUP_KEEP_LATEST="1"
+CODEX_LOG_TRUNCATE_OVER_MB="20"
+CODEX_SESSION_RETENTION_DAYS="7"
+BACKUP_RETENTION_DAYS="7"
+BACKUP_GLOBS=(
+  "/backup/**/*.tar.gz"
+  "/backup/**/*.tgz"
+  "/backup/**/*.zip"
+)
+CLEAN_DOCKER_BUILDER="1"
+CLEAN_DOCKER_IMAGES="1"
+DOCKER_IMAGE_PRUNE_UNTIL="24h"
+CLEAN_DOCKER_SYSTEM="1"
+DOCKER_SYSTEM_PRUNE_UNTIL="24h"
+CLEAN_DOCKER_VOLUMES="0"
+```
+
+如需清理未使用 Docker volume，先确认 `docker volume ls` 中没有要保留的数据卷，再显式开启：
+
+```bash
+CLEAN_DOCKER_VOLUMES="1"
+```
+
+不要在数据库服务器上盲目开启 volume 清理。
+
 ## 适用范围
 
 脚本面向常见 Linux 服务器，依赖 Bash 和 GNU coreutils。各功能会检测命令是否存在：没有 Docker、Go、npm、journalctl 或 sqlite3 时会自动跳过对应步骤。
