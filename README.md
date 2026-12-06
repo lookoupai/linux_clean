@@ -8,11 +8,12 @@
 - 清理 Docker build cache，默认不删除镜像、容器和 volume
 - 截断过大的 Docker `json.log`
 - 限制 systemd journal 占用
-- 清理 `/tmp` 中过期临时文件
+- 按登记清单清理已完成任务的数据库副本；全局 `/tmp` 清理永久停用
 - 按数量保留 Codex 备份
 - 截断 Codex 当前日志，并对 Codex sqlite 执行 `VACUUM`
 - 按天数清理 Codex 会话历史
-- 可选按天数清理指定备份压缩包
+- 每日备份按七天保留，删除前验证最新备份
+- 三个指定机器人日志按大小轮转、压缩
 
 ## 快速使用
 
@@ -43,105 +44,32 @@ sudo ./install-cron.sh "10 4 * * *"
 - `CLEAN_DOCKER_IMAGES=0`：不删除未使用镜像
 - `CLEAN_DOCKER_SYSTEM=0`：不执行 Docker system prune
 - `CLEAN_DOCKER_VOLUMES=0`：不清理 Docker volume
-- `BACKUP_RETENTION_DAYS=0`：默认不清理业务备份；需要自行配置 `BACKUP_GLOBS`
+- `TMP_RETENTION_DAYS=0`：旧全局临时文件清理已移除，改为非零也不删除
+- `BACKUP_RETENTION_DAYS=0`：旧 glob 备份接口停用
+- `ARTIFACT_CLEAN_ENABLED=1`：按 `artifact-policy.json` 登记的确切路径清理，始终保留最新完整回滚集合
 - `CODEX_BACKUP_KEEP_LATEST=3`：保留最近 3 个 Codex 备份
 - `CODEX_LOG_TRUNCATE_OVER_MB=100`：Codex 当前日志超过阈值时截断
 - `CODEX_SQLITE_VACUUM=1`：只压缩 Codex sqlite 空闲页，不删除记录
 - `CODEX_SESSION_RETENTION_DAYS=90`：保留最近 90 天 Codex 会话历史
 
-## 策略参考
+## 安全清理与排障文档
 
-根据服务器用途选择一组参数覆盖到 `linux-clean.conf`。首次调整后必须先跑 `./linux-clean.sh --dry-run`。
-
-### 保守策略
-
-适合生产服务器、数据库服务器、镜像拉取较慢的服务器。只清理可再生成缓存和日志体积。
+完整设计、保留规则、命令、故障定位和恢复步骤见 [docs/safe-cleanup.md](docs/safe-cleanup.md)。首次实施记录见 [docs/operations-2026-12-06.md](docs/operations-2026-12-06.md)。
 
 ```bash
-JOURNAL_VACUUM_SIZE="500M"
-DOCKER_LOG_TRUNCATE_OVER_MB="200"
-TMP_RETENTION_DAYS="7"
-CODEX_BACKUP_KEEP_LATEST="3"
-CODEX_LOG_TRUNCATE_OVER_MB="100"
-CODEX_SESSION_RETENTION_DAYS="90"
-BACKUP_RETENTION_DAYS="0"
-CLEAN_DOCKER_BUILDER="1"
-CLEAN_DOCKER_IMAGES="0"
-CLEAN_DOCKER_SYSTEM="0"
-CLEAN_DOCKER_VOLUMES="0"
+# 仅预览登记备份，可能需要几分钟验证保留库
+./linux-clean.sh --artifacts-only --dry-run
+# 仅执行已登记副本清理
+./linux-clean.sh --artifacts-only
+# 回归测试
+python3 -m unittest discover -s tests -v
 ```
 
-### 平衡策略
+新增功能使用 Python 3 标准库和 Linux /proc；实际清理必须以 root 执行才能检查所有进程。全局临时文件清理保持关闭，不使用整个 `/tmp` 的年龄扫描或递归删除。
 
-适合普通自部署服务器。会清理 7 天前未使用的 Docker 镜像和系统构建残留，但不碰 volume。
+当前策略登记了本机三个已验证的 PC28 发布目录，以及 `/www/backup/path/home`、`/www/backup/panel` 的每日备份。复制到其它服务器前必须调整 `artifact-policy.json` 或设置 `ARTIFACT_CLEAN_ENABLED=0`，不得套用不存在的业务路径。
 
-```bash
-JOURNAL_VACUUM_SIZE="300M"
-DOCKER_LOG_TRUNCATE_OVER_MB="100"
-TMP_RETENTION_DAYS="3"
-CODEX_BACKUP_KEEP_LATEST="2"
-CODEX_LOG_TRUNCATE_OVER_MB="50"
-CODEX_SESSION_RETENTION_DAYS="30"
-BACKUP_RETENTION_DAYS="14"
-BACKUP_GLOBS=(
-  "/backup/**/*.tar.gz"
-  "/backup/**/*.tgz"
-  "/backup/**/*.zip"
-)
-CLEAN_DOCKER_BUILDER="1"
-CLEAN_DOCKER_IMAGES="1"
-DOCKER_IMAGE_PRUNE_UNTIL="168h"
-CLEAN_DOCKER_SYSTEM="1"
-DOCKER_SYSTEM_PRUNE_UNTIL="168h"
-CLEAN_DOCKER_VOLUMES="0"
-```
-
-### 激进策略
-
-适合磁盘紧张、可接受重新拉镜像和丢失旧会话历史的开发/测试服务器。仍默认不清 Docker volume；只有确认 unused volume 不承载数据时才开启。
-
-```bash
-JOURNAL_VACUUM_SIZE="100M"
-DOCKER_LOG_TRUNCATE_OVER_MB="50"
-TMP_RETENTION_DAYS="1"
-CODEX_BACKUP_KEEP_LATEST="1"
-CODEX_LOG_TRUNCATE_OVER_MB="20"
-CODEX_SESSION_RETENTION_DAYS="7"
-BACKUP_RETENTION_DAYS="7"
-BACKUP_GLOBS=(
-  "/backup/**/*.tar.gz"
-  "/backup/**/*.tgz"
-  "/backup/**/*.zip"
-)
-CLEAN_DOCKER_BUILDER="1"
-CLEAN_DOCKER_IMAGES="1"
-DOCKER_IMAGE_PRUNE_UNTIL="24h"
-CLEAN_DOCKER_SYSTEM="1"
-DOCKER_SYSTEM_PRUNE_UNTIL="24h"
-CLEAN_DOCKER_VOLUMES="0"
-```
-
-如需清理未使用 Docker volume，先确认 `docker volume ls` 中没有要保留的数据卷，再显式开启：
-
-```bash
-CLEAN_DOCKER_VOLUMES="1"
-```
-
-不要在数据库服务器上盲目开启 volume 清理。
-
-## 适用范围
-
-脚本面向常见 Linux 服务器，依赖 Bash 和 GNU coreutils。各功能会检测命令是否存在：没有 Docker、Go、npm、journalctl 或 sqlite3 时会自动跳过对应步骤。
-
-默认配置不包含特定业务目录。需要清理业务备份时，在 `linux-clean.conf` 中配置：
-
-```bash
-BACKUP_RETENTION_DAYS="14"
-BACKUP_GLOBS=(
-  "/backup/**/*.tar.gz"
-  "/www/backup/**/*.zip"
-)
-```
+未来发布需要主动登记确切路径、完整回滚集合、测试副本及成功证据。未登记的目录绝不自动纳入清理；配置方法见上述文档。
 
 ## Docker 空间说明
 
@@ -173,10 +101,10 @@ BACKUP_GLOBS=(
 
 脚本默认不会删除：
 
-- 数据库文件
+- 生产数据库（仅明确登记、验证成功的离线测试副本/旧回滚库可删除）
 - Docker volume
 - 正在使用的容器
-- 业务目录中的非压缩备份文件
+- WordPress、MySQL、PHP 的运行临时文件和 socket
 - 未在安全白名单或配置 glob 中命中的任意目录
 
 会删除超过保留期的 Codex 会话 `jsonl` 文件；这些文件用于本机历史追溯，不影响 Codex 正常运行。

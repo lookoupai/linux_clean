@@ -4,6 +4,7 @@ set -Eeuo pipefail
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_FILE="${CONFIG_FILE:-${SCRIPT_DIR}/linux-clean.conf}"
 DRY_RUN=0
+ARTIFACTS_ONLY=0
 VERBOSE=0
 
 usage() {
@@ -11,7 +12,8 @@ usage() {
 用法: linux-clean.sh [选项]
 
 选项:
-  --dry-run       只打印将执行的操作，不实际清理
+  --dry-run       预览将执行的操作，不实际清理
+  --artifacts-only 只检查/清理登记的数据库副本和备份
   --config FILE   指定配置文件
   --verbose       输出更详细日志
   -h, --help      显示帮助
@@ -20,6 +22,10 @@ USAGE
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --artifacts-only)
+      ARTIFACTS_ONLY=1
+      shift
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
@@ -92,7 +98,7 @@ safe_rm_path() {
   [[ -e "$path" ]] || return 0
 
   case "$path" in
-    /tmp/*|/var/tmp/*|/root/.cache/*|/root/.npm/_cacache|/root/.npm/_npx|/root/.codex/backup/*|/home/*/*/.next/dev)
+    /root/.cache/*|/root/.npm/_cacache|/root/.npm/_npx|/root/.codex/backup/*|/home/*/*/.next/dev)
       log "删除: $path ($(size_of "$path" | awk '{print $1}'))"
       run rm -rf -- "$path"
       ;;
@@ -225,14 +231,9 @@ truncate_files_by_size() {
 }
 
 clean_tmp_by_age() {
-  local days="${TMP_RETENTION_DAYS:-0}"
-  [[ "$days" =~ ^[0-9]+$ ]] || return 0
-  [[ "$days" -gt 0 ]] || return 0
-  log "清理 /tmp 和 /var/tmp 中超过 ${days} 天的临时文件"
-  run find /tmp /var/tmp -xdev -mindepth 1 -mtime "+$days" \
-    ! -path '/tmp/systemd-private-*' \
-    ! -path '/tmp/.X11-unix*' \
-    -exec rm -rf -- '{}' +
+  if [[ "${TMP_RETENTION_DAYS:-0}" != "0" ]]; then
+    log "拒绝全局 /tmp 清理：旧功能已移除；请使用登记清单，保护 MySQL/PHP socket"
+  fi
 }
 
 clean_globs() {
@@ -319,22 +320,23 @@ clean_codex_sessions() {
 }
 
 clean_old_backups() {
-  local days="${BACKUP_RETENTION_DAYS:-0}"
-  [[ "$days" =~ ^[0-9]+$ ]] || return 0
-  [[ "$days" -gt 0 ]] || return 0
-  shopt -s nullglob globstar
-  local file
-  log "清理超过 ${days} 天的压缩备份文件"
-  for pattern in "${BACKUP_GLOBS[@]:-}"; do
-    for file in $pattern; do
-      [[ -f "$file" ]] || continue
-      if [[ "$(find "$file" -mtime "+$days" -print 2>/dev/null)" == "$file" ]]; then
-        log "删除旧备份: $file ($(size_of "$file" | awk '{print $1}'))"
-        run rm -f -- "$file"
-      fi
-    done
-  done
-  shopt -u nullglob globstar
+  if [[ "${BACKUP_RETENTION_DAYS:-0}" != "0" ]]; then
+    log "旧 BACKUP_GLOBS 清理接口已停用；请迁入 artifact-policy.json，校验最新备份后再清理"
+  fi
+}
+
+clean_registered_artifacts() {
+  [[ "${ARTIFACT_CLEAN_ENABLED:-0}" == "1" ]] || return 0
+  local policy="${ARTIFACT_POLICY_FILE:-${SCRIPT_DIR}/artifact-policy.json}"
+  local audit_dir="${ARTIFACT_AUDIT_DIR:-/var/log/linux-clean/artifacts}"
+  if ! exists_cmd python3; then
+    log "登记清理失败：未安装 python3"
+    return 1
+  fi
+  local args=("${SCRIPT_DIR}/artifact-cleaner.py" --policy "$policy" --audit-dir "$audit_dir")
+  if [[ "$DRY_RUN" -eq 0 ]]; then args+=(--apply); fi
+  log "按登记清单检查数据库副本和备份"
+  python3 "${args[@]}"
 }
 
 report_disk() {
@@ -345,6 +347,13 @@ report_disk() {
 main() {
   log "linux-clean 开始，配置: $CONFIG_FILE，dry-run: $DRY_RUN"
   report_disk
+  if [[ "$ARTIFACTS_ONLY" -eq 1 ]]; then
+    clean_registered_artifacts
+    report_disk
+    log "登记清理完成"
+    return
+  fi
+  clean_registered_artifacts
   clean_apt
   clean_npm
   clean_pip

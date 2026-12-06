@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "scratch_hours": 24,
+  "rollback_hours": 48,
+  "projects": [
+    {
+      "id": "pc28-platform-and-lab",
+      "releases": [
+        {
+          "id": "pc28-cross-day-rollout-20261203",
+          "root": "/tmp/pc28-cross-day-rollout-20261203",
+          "rollback": [
+            "platform-before-deploy.db",
+            "lab-before-deploy.db"
+          ],
+          "scratch": [
+            "platform-preflight.db",
+            "lab-preflight.db"
+          ],
+          "evidence": [
+            {
+              "file": "deployment.json",
+              "equals": {
+                "preserved": true
+              },
+              "completed_at_key": "completed_at"
+            },
+            {
+              "file": "online.json",
+              "equals": {
+                "health": 200,
+                "errors": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "pc28-execution-observation-qa-20261203",
+          "root": "/tmp/pc28-execution-observation-qa-20261203",
+          "rollback": [
+            "platform-before-deploy.db",
+            "lab-before-deploy.db"
+          ],
+          "scratch": [
+            "platform-preflight.db",
+            "lab-preflight.db",
+            "byte_capacity.db",
+            "row_capacity.db"
+          ],
+          "evidence": [
+            {
+              "file": "deployment.json",
+              "equals": {
+                "preserved": true
+              },
+              "completed_at_key": "completed_at"
+            },
+            {
+              "file": "final-validation.json",
+              "equals": {
+                "passed": true
+              }
+            }
+          ]
+        },
+        {
+          "id": "pc28-observation-recovery-release-20261204",
+          "root": "/tmp/pc28-observation-recovery-release-20261204",
+          "rollback": [
+            "platform-before.db",
+            "lab-before.db"
+          ],
+          "scratch": [
+            "platform-probe.db",
+            "lab-probe.db"
+          ],
+          "evidence": [
+            {
+              "file": "deployment.json",
+              "equals": {
+                "records_preserved": true,
+                "existing_gap_preserved": true,
+                "deadline_preserved": true
+              },
+              "completed_at_key": "completed_at"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "archives": [
+    {
+      "id": "daily-home",
+      "root": "/www/backup/path/home",
+      "filename_regex": "path_home_\\d{8}_\\d{6}_[A-Za-z0-9]+\\.tar\\.gz",
+      "format": "gzip",
+      "retention_days": 7
+    },
+    {
+      "id": "daily-panel",
+      "root": "/www/backup/panel",
+      "filename_regex": "\\d{4}-\\d{2}-\\d{2}\\.zip",
+      "format": "zip",
+      "retention_days": 7
+    }
+  ]
+}
